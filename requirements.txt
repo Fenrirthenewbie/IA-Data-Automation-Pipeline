@@ -1,0 +1,7 @@
+duckdb
+pandas
+sqlalchemy
+psycopg2-binary
+ollama
+jupyterlab
+

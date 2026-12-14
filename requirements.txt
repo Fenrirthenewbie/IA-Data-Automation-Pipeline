@@ -4,4 +4,4 @@ sqlalchemy
 psycopg2-binary
 ollama
 jupyterlab
-
+python-dotenv

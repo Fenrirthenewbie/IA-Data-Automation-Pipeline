@@ -12,24 +12,13 @@ load_dotenv(ROOT / ".env")
 CSV_PATH = ROOT / "data" / "processed" / "rawdata.csv"
 SQL_DIR = ROOT / "sql"
 
-RAW_COLUMNS = [
-    "trade_date", "stock_index", "open_price", "close_price", "daily_high",
-    "daily_low", "trading_volume", "gdp_growth_pct", "inflation_rate_pct",
-    "unemployment_rate_pct", "interest_rate_pct", "consumer_confidence_index",
-    "government_debt_billion_usd", "corporate_profits_billion_usd",
-    "forex_usd_eur", "forex_usd_jpy", "crude_oil_price_usd_per_barrel",
-    "gold_price_usd_per_ounce", "real_estate_index", "retail_sales_billion_usd",
-    "bankruptcy_rate_pct", "mergers_acquisitions_deals",
-    "venture_capital_funding_billion_usd", "consumer_spending_billion_usd",
-]
-
 
 def get_engine():
     url = URL.create(
         "postgresql+psycopg2",
         username=os.environ["POSTGRES_USER"],
         password=os.environ["POSTGRES_PASSWORD"],
-        host=os.getenv("POSTGRES_HOST", "localhost"),   # dentro de Docker sería "postgres"
+        host=os.getenv("POSTGRES_HOST", "localhost"),  # dentro de Docker: "postgres"
         port=int(os.getenv("POSTGRES_PORT", "5432")),
         database=os.environ["POSTGRES_DB"],
     )
@@ -43,15 +32,22 @@ def run_sql_file(engine, filename):
 
 
 def load_raw(engine):
-    df = pd.read_csv(CSV_PATH, dtype=str)      
-    assert len(df.columns) == len(RAW_COLUMNS), "El CSV no tiene las 24 columnas esperadas"
-    df.columns = RAW_COLUMNS
-    with engine.begin() as conn:
-        conn.exec_driver_sql("TRUNCATE raw.finance_economics")   # idempotente
-        df.to_sql("finance_economics", conn, schema="raw",
-                  if_exists="append", index=False, method="multi", chunksize=500)
-    return len(df)
-
+    """COPY mapea las columnas del CSV a las de la tabla por posición."""
+    raw = engine.raw_connection()
+    try:
+        with raw.cursor() as cur, open(CSV_PATH, encoding="utf-8") as f:
+            cur.execute("TRUNCATE raw.finance_economics")  # idempotente
+            cur.copy_expert(
+                "COPY raw.finance_economics FROM STDIN WITH (FORMAT csv, HEADER true)", f
+            )
+            n = cur.rowcount
+        raw.commit()
+    except Exception:
+        raw.rollback()
+        raise
+    finally:
+        raw.close()
+    return n
 
 
 def main():
@@ -62,10 +58,10 @@ def main():
     run_sql_file(engine, "02_clean.sql")
     print("clean.finance_economics: vista creada")
 
-
     n_raw = pd.read_sql("SELECT COUNT(*) AS n FROM raw.finance_economics", engine)["n"][0]
     n_clean = pd.read_sql("SELECT COUNT(*) AS n FROM clean.finance_economics", engine)["n"][0]
     print(f"raw={n_raw}, clean={n_clean}, iguales={n_raw == n_clean}")
+
 
 if __name__ == "__main__":
     main()
